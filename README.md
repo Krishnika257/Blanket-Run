@@ -1,0 +1,74 @@
+# Blanket Run
+
+Blanket Run helps local collection points, shelters, NGOs and volunteers coordinate winter donations. This repository currently contains a mobile first, interactive frontend prototype with fictional Delhi seed data. It stores demo changes in the current browser using `localStorage`; it does not yet connect to AWS or provide real accounts, cross device updates, or persistent claims.
+
+## Run the prototype
+
+Requirements: Node.js 20 or later.
+
+```sh
+npm install
+npm run dev
+```
+
+Open the local URL Vite prints. To reset the demo, open browser developer tools and run `localStorage.removeItem('blanket-run-data')`, then refresh.
+
+The demo role switch shows a different workspace for each role: Donors can log donations and find drop-off points; Collection staff can add and review stock; Volunteers can browse matches, claim bundles, and update delivery status; Coordinators can post needs, adjust quantities, close requests, and review unmet needs. These are UI-level demo roles only: all data is still local and shared in this browser, and the role selector is not security. Use Cognito groups and backend authorization before deploying for real users. The illustrated map is a UI mock, not a live geospatial map.
+
+## Recommended AWS build path
+
+Build one verified end to end flow first: a collection staff member logs a bundle, a coordinator posts a need, and a volunteer claims it. Then add real sign-in, live refresh, maps, weather and AI parsing. Keep the credentials and AWS resource identifiers in environment/configuration, never in source control.
+
+### 1. Prepare AWS access
+
+1. Sign in to the AWS account you will use for the hackathon. Turn on MFA for the account root user and use an IAM Identity Center user or least privilege IAM role for development.
+2. Pick one AWS Region and use it consistently. Check that Cognito, Lambda, DynamoDB, API Gateway, Amplify, and (if needed) Bedrock are available there.
+3. Install AWS CLI v2 and AWS SAM CLI. Run `aws configure sso` (recommended) or configure a named profile, then check it with `aws sts get-caller-identity --profile <profile>`.
+4. Set an AWS budget alert before deploying. Credits and free tier eligibility vary by account and service; check the current AWS pricing pages before enabling paid features.
+
+### 2. Create sign-in with Amazon Cognito
+
+1. In Cognito, create a User Pool for Blanket Run, enable email sign-in and self-service sign-up, and create an app client for the browser. Do not create a client secret for a browser app.
+2. Add groups named `Donor`, `CollectionStaff`, `Volunteer`, and `Coordinator`.
+3. Create test users with fictional names and assign each to a group. Store `orgId` as a custom user attribute or derive it from a trusted server-side membership table; do not trust an `orgId` sent by the browser.
+4. Configure the Vite app with the pool ID, app client ID, and region. Use Amplify Auth or Cognito's hosted UI for login. The frontend role switcher in this prototype is for demo navigation only and is not access control.
+
+### 3. Create the data layer in DynamoDB
+
+Create tables for `Stock`, `Needs`, `Claims`, and `Connections` (the last is only needed for WebSockets). Use a stable partition key such as `orgId` plus a sort key, or a single-table design if your team already knows it. Add a GSI that supports status and location/area queries. Keep an `availableQty` or status field on stock and `openQty` on needs. Enable DynamoDB point-in-time recovery only if your cost allowance supports it.
+
+### 4. Build the API with Lambda and API Gateway
+
+1. Create Python Lambda handlers for `POST /stock`, `POST /needs`, `PATCH /needs/{id}`, `GET /matches`, `POST /claims`, `POST /claims/{id}/pickup`, `POST /claims/{id}/deliver`, `GET /unmet`, and `GET /impact`.
+2. Put API Gateway in front of the Lambdas and require the Cognito User Pool authorizer. Each handler checks the caller's group and resolves their `orgId` from trusted identity/membership data before reading or writing records.
+3. Implement `can_match` on the server: item types must match; good condition can go to people or animal shelters; worn items can only go to animal shelters; both stock and need must be open.
+4. Implement a claim as a DynamoDB `TransactWriteItems` operation: condition-check/update the stock only when still available and create the claim with `attribute_not_exists`. Return `409 just claimed` on a conditional failure. Set `expiresAt` to 20 minutes later and use a scheduled Lambda to release expired holds; DynamoDB TTL is cleanup, not an exact timer.
+5. Use API Gateway throttling, request validation, structured CloudWatch logs, and least privilege Lambda IAM policies. Never allow the browser to write directly to DynamoDB.
+
+### 5. Connect this frontend
+
+1. Add a small API client module that sends the Cognito access token to API Gateway and maps server responses to the current UI model.
+2. Replace the local seed state with API reads, keeping this local demo as a fallback for development. Add an explicit demo/live setting so users can tell which mode is active.
+3. For a first deploy, poll `GET /matches`, stock, needs, and claims every five seconds. This is simpler to ship and works as a live-update fallback.
+4. Host the Vite app with AWS Amplify Hosting. Connect the Git repository, set the build command to `npm run build`, output directory to `dist`, add the Cognito/API environment variables, and deploy. Add the Amplify domain to Cognito's allowed callback and sign-out URLs.
+
+### 6. Add the optional layers in order
+
+- **Live push:** DynamoDB Streams → Lambda → API Gateway WebSocket. Store connection IDs in DynamoDB and remove stale connections when a post fails.
+- **Mid-route change alerts:** when a need changes, find active claims on it and notify in-app over WebSocket. Add SNS email/SMS only with clear opt-in.
+- **Map and routes:** Amazon Location Service for maps/geocoding/routes after the core claim works. Keep a simple map and straight-line distance fallback.
+- **Cold-wave boost:** EventBridge Scheduler invokes an hourly Lambda. Call Open-Meteo, then update urgency for the relevant areas when overnight lows are below 5°C. Show when the forecast was last checked.
+- **Need text parsing:** a coordinator submits text to a Lambda which calls Amazon Bedrock and returns a draft form for human confirmation. Keep the plain form if model access is unavailable.
+- **Proof photos:** issue short-lived S3 presigned uploads and store the object key on the delivery. Do not make the bucket public.
+
+## Demo checklist
+
+- Seed only fictional users, organizations, sites and donations.
+- Show a worn bundle matching an animal shelter and a good bundle matching a people shelter.
+- Use two browser sessions to race for one stock bundle; exactly one claim must succeed.
+- Show the 20 minute hold, pickup, delivery, and the coordinator's updated unmet quantity.
+- In the video, point out which parts run on AWS and show the working product flow. The event calls for a recorded demo under three minutes.
+
+## Project status
+
+The current frontend is a clickable prototype. Next implementation milestone is the Python API and DynamoDB transaction-backed claim flow, followed by Cognito and Amplify deployment. Do not use the prototype's local role selector or localStorage state for real users or sensitive data.
