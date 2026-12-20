@@ -10,7 +10,8 @@ from botocore.exceptions import ClientError
 TABLE = boto3.resource("dynamodb").Table(__import__("os").environ["TABLE_NAME"])
 LOCATION = boto3.client("location")
 BEDROCK = boto3.client("bedrock-runtime")
-S3 = boto3.client("s3")
+from botocore.config import Config
+S3 = boto3.client("s3", region_name=os.environ.get("AWS_REGION", "ap-south-1"), config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}))
 PROOF_BUCKET = os.environ["PROOF_BUCKET"]
 
 
@@ -18,16 +19,23 @@ def json_response(status, body):
     return {"statusCode": status, "headers": {"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"}, "body": json.dumps(body, default=lambda value: float(value) if isinstance(value, Decimal) else str(value))}
 
 
-def claims(event):
+def parse_groups(raw):
+    # API Gateway sends array claims as a string like "[Volunteer Coordinator]"
+    if isinstance(raw, (list, tuple, set)):
+        return [str(group) for group in raw]
+    text = str(raw or "").strip()
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1]
+    return [group for group in re.split(r"[,\s]+", text) if group]
+
+
+def jwt_claims(event):
     claims = event["requestContext"]["authorizer"]["jwt"]["claims"]
-    groups = claims.get("cognito:groups", "")
-    if isinstance(groups, str):
-        groups = groups.split(",")
-    return claims, groups
+    return claims, parse_groups(claims.get("cognito:groups", ""))
 
 
 def org_and_subject(event):
-    claims, groups = claims(event)
+    claims, groups = jwt_claims(event)
     return claims.get("custom:orgId") or "org-hub", claims.get("sub"), groups
 
 
@@ -97,7 +105,7 @@ def handler(event, context):
             return json_response(403, {"error": "Donor, collection staff, or coordinator role required"})
         org, subject, _ = org_and_subject(event)
         body = json.loads(event.get("body") or "{}")
-        item_id = body.get("id") or str(uuid.uuid4())
+        item_id = str(uuid.uuid4())
         item = {"PK": f"ORG#{org}", "SK": f"STOCK#{item_id}", "GSI1PK": "STOCK", "GSI1SK": f"available#{item_id}", "id": item_id, "orgId": org, "status": "available", "createdBy": subject, "itemType": body["itemType"], "qty": int(body["qty"]), "condition": body["condition"], "site": body["site"], "address": body.get("address", ""), "lat": Decimal(str(body.get("lat", 28.6139))), "lng": Decimal(str(body.get("lng", 77.2090)))}
         TABLE.put_item(Item=item)
         return json_response(201, item)
