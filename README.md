@@ -69,6 +69,31 @@ Create tables for `Stock`, `Needs`, `Claims`, and `Connections` (the last is onl
 - Show the 20 minute hold, pickup, delivery, and the coordinator's updated unmet quantity.
 - In the video, point out which parts run on AWS and show the working product flow. The event calls for a recorded demo under three minutes.
 
+## AWS implementation in this repository
+
+- `backend/template.yaml`: Cognito, four groups, DynamoDB table, API routes, claim Lambda, and one-minute EventBridge expiry Lambda.
+- `backend/src/app.py`: authenticated API and DynamoDB `TransactWriteItems` claim flow.
+- `backend/src/expiry.py`: releases expired claimed stock every minute.
+- `src/aws.js`: Cognito sign-in and authenticated API client.
+- `scripts/deploy.ps1`: deploy backend and manual Amplify Hosting deployment.
+- `scripts/create_demo_users.ps1`: create one demo account for each Cognito group.
+- `scripts/seed_backend.py`: seed fictional DynamoDB stock and shelter needs.
+
+## Deploy
+
+Prerequisites: AWS CLI v2, AWS SAM CLI, an AWS account, Node.js 20+, and Cognito-capable AWS credentials.
+
+```sh
+aws configure sso
+npm install
+pwsh ./scripts/deploy.ps1 -Region us-east-1
+pwsh ./scripts/create_demo_users.ps1 -Region us-east-1
+python ./scripts/seed_backend.py us-east-1
+npm run build
+```
+
+The deployment script writes `.env.production`, builds the Vite app, creates an Amplify Hosting app, and starts a manual deployment. Demo accounts use the temporary setup password shown by `create_demo_users.ps1` and are assigned to `Volunteer`, `Coordinator`, `CollectionStaff`, or `Donor` groups server-side.
+
 ## Project status
 
-The current frontend is a clickable prototype. Next implementation milestone is the Python API and DynamoDB transaction-backed claim flow, followed by Cognito and Amplify deployment. Do not use the prototype's local role selector or localStorage state for real users or sensitive data.
+The repository now contains the AWS implementation for Cognito authorization, DynamoDB, transactional claims, scheduled hold expiry, and Amplify deployment automation. AWS account access and deployment credentials are still required to publish the live instance. Local demo mode remains available when Vite environment variables are not configured.
