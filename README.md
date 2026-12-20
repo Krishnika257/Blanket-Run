@@ -4,7 +4,7 @@
 
 Blanket Run helps community donors, collection points, shelters, coordinators, and volunteers move winter items to people and animal shelters that need them. The project is designed around Delhi and includes a browser demo plus an AWS serverless implementation for shared, authenticated use.
 
-> **Live demo:** Pending deployment to the team’s AWS account. The deploy script prints the Amplify URL after publishing.
+> **Live demo:** [Open Blanket Run](https://main.d20s6mdu3p59l3.amplifyapp.com/)
 
 ## What it does
 
