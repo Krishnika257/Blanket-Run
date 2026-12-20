@@ -85,37 +85,6 @@ npm run build
 npm run preview
 ```
 
-## Deploy to AWS
-
-Deployment requires AWS CLI v2, AWS SAM CLI, Node.js 20+, Python 3, and access to the team’s AWS account. Bedrock model access must also be enabled in the selected region for request parsing.
-
-Configure the AWS profile, then deploy the backend and frontend:
-
-```powershell
-aws configure sso
-pwsh ./scripts/deploy.ps1 -Region us-east-1
-```
-
-The script deploys the SAM stack, generates the ignored `.env.production` file from stack outputs, builds the frontend, and starts a manual Amplify deployment. It prints the Amplify URL; open it after the deployment job succeeds. The script’s `-SkipFrontend` option deploys only the backend and creates a local `dist/` build.
-
-Create the four demo users and seed fictional data after the stack is deployed:
-
-```powershell
-pwsh ./scripts/create_demo_users.ps1 -Region us-east-1
-python ./scripts/seed_backend.py us-east-1
-```
-
-Demo users are assigned server-side to the `Donor`, `CollectionStaff`, `Volunteer`, and `Coordinator` Cognito groups. Use the temporary password shown by the user-creation script only for the demo accounts.
-
-## Submission demo checklist
-
-- Show a donation matched to a people shelter and worn stock matched to an animal shelter.
-- Open two volunteer sessions and race them for one bundle; one should win and the other should see that it was just claimed.
-- Show pickup, proof-photo upload, completion, and the updated remaining need.
-- Reduce or close a need as a coordinator and show the volunteer alert.
-- Show the Impact page and, if available in the deployed account, the cold-wave card, Bedrock draft, and live map route.
-- Use fictional records and accounts in screenshots or recordings. Never include AWS credentials or real personal information.
-
 ## Repository map
 
 - `src/main.jsx` — application screens, demo state, and live API flows
