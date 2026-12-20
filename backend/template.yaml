@@ -33,7 +33,7 @@ Resources:
       Schema:
         - Name: orgId
           AttributeDataType: String
-          Mutable: false
+          Mutable: true
       Policies:
         PasswordPolicy:
           MinimumLength: 10
@@ -142,14 +142,6 @@ Resources:
     Properties:
       DataSource: Esri
       CalculatorName: blanket-run-routes
-      PricingPlan: RequestBasedUsage
-
-  BlanketRunMap:
-    Type: AWS::Location::Map
-    Properties:
-      Configuration:
-        Style: Standard
-      MapName: blanket-run-map
       PricingPlan: RequestBasedUsage
 
   Api:
@@ -287,8 +279,6 @@ Outputs:
     Value: !Ref UserPoolClient
   Region:
     Value: !Ref AWS::Region
-  MapName:
-    Value: !Ref BlanketRunMap
   ColdWaveFunctionName:
     Value: !Ref ColdWaveFunction
   ProofBucketName:

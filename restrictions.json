@@ -1,0 +1,1 @@
+{"AllowActions":["geo-maps:*"],"AllowResources":["arn:aws:geo-maps:ap-south-1::provider/default"],"AllowReferers":["https://main.d20s6mdu3p59l3.amplifyapp.com/*","http://localhost:5173/*"]}
