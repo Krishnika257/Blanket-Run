@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import { Activity, Heart, MapPin, Package } from 'lucide-react';
 import { api, isLiveMode } from './aws';
+import { translate } from './i18n';
 
 const distanceKm = (a, b) => {
   const r = Math.PI / 180;
@@ -11,7 +12,8 @@ const distanceKm = (a, b) => {
   return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 };
 
-export default function MapView({ stock, needs, role, session, onStock, onNeed }) {
+export default function MapView({ stock, needs, role, session, onStock, onNeed, language = 'en' }) {
+  const t = text => translate(text, language);
   const container = useRef(null);
   const mapRef = useRef(null);
   const routeCache = useRef(null);
@@ -125,13 +127,13 @@ export default function MapView({ stock, needs, role, session, onStock, onNeed }
       </> : <div className="map-placeholder"><MapPin size={28} /><b>Amazon Location map appears after AWS deployment</b><span>Live mode will show geocoded pickup points and driving directions.</span></div>}
     </div>
     <div className="map-side">
-      <div className="map-side-head"><div><h2>Nearby activity</h2><p>{available.length} pickup points · {open.length} open needs</p></div><span className="live-tag"><span /> LIVE</span></div>
-      <div className="activity-tabs"><span className="selected">All activity</span><span>{routeDistance ? `${routeDistance} km route` : 'Delhi'}</span></div>
+      <div className="map-side-head"><div><h2>{t('Nearby activity')}</h2><p>{available.length} {t('pickup points')} · {open.length} {t('open needs')}</p></div><span className="live-tag"><span /> LIVE</span></div>
+      <div className="activity-tabs"><span className="selected">{t('All activity')}</span><span>{routeDistance ? `${routeDistance} km route` : 'Delhi'}</span></div>
       <div className="activity-list">
         {open.map(item => <div className="activity-row" key={item.id}><span className="activity-icon need"><Heart size={15} /></span><div><b>{item.site}</b><small>Needs {item.qty} {item.itemType.toLowerCase()} · {item.recipientType}</small><em><Activity size={12} />{item.deadline}</em></div></div>)}
         {available.slice(0, 3).map(item => <div className="activity-row" key={item.id}><span className="activity-icon stock"><Package size={15} /></span><div><b>{item.site}</b><small>{item.qty} {item.condition.toLowerCase()} {item.itemType.toLowerCase()} ready</small><em><MapPin size={12} />{item.address.split(',')[0]}</em></div></div>)}
       </div>
-      {(role === 'Collection staff' || role === 'Coordinator' || role === 'Donor') && <div className="map-cta"><p>{role === 'Coordinator' ? 'Shelters need warmth?' : 'Have items to share?'}</p>{role === 'Coordinator' ? <button className="btn btn-primary" onClick={onNeed}>Post a need</button> : <button className="btn btn-outline" onClick={onStock}>Log incoming stock</button>}</div>}
+      {(role === 'Collection staff' || role === 'Coordinator' || role === 'Donor') && <div className="map-cta"><p>{role === 'Coordinator' ? t('Shelters need warmth?') : t('Have items to share?')}</p>{role === 'Coordinator' ? <button className="btn btn-primary" onClick={onNeed}>{t('Post a need')}</button> : <button className="btn btn-outline" onClick={onStock}>{t('Log incoming stock')}</button>}</div>}
     </div>
   </div>;
 }

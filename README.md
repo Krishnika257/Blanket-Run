@@ -82,6 +82,9 @@ Create tables for `Stock`, `Needs`, `Claims`, and `Connections` (the last is onl
 - `scripts/deploy.ps1`: deploy backend and manual Amplify Hosting deployment.
 - `scripts/create_demo_users.ps1`: create one demo account for each Cognito group.
 - `scripts/seed_backend.py`: seed fictional DynamoDB stock and shelter needs.
+- Delivery proof photos use private S3 objects with five-minute presigned upload and view URLs. Volunteers attach a JPEG, PNG, or WebP photo after pickup; the API verifies the uploaded object before recording delivery.
+- The coordinator Impact page reports delivered item quantities, distinct shelters reached, and average time from need posting to claim from persisted records.
+- When a coordinator closes a need or reduces its quantity, active volunteers receive an in-app alert on the next five-second refresh. The interface includes a Hindi/English toggle.
 
 ## Deploy
 

@@ -1,6 +1,7 @@
 import boto3
 import sys
 import json
+import time
 from decimal import Decimal
 
 def clean(item):
@@ -15,8 +16,8 @@ stock = [
  {"id":"stk-03","site":"Saket Warmth Depot","itemType":"Jackets","qty":18,"condition":"Good","address":"Press Enclave Road, Saket, Delhi","lat":28.5245,"lng":77.2066}
 ]
 needs = [
- {"id":"need-01","site":"Nayi Disha Night Shelter","recipientType":"People shelter","itemType":"Blankets","qty":20,"deadline":"Today, 8:00 PM","urgency":94,"address":"Kashmere Gate, Delhi","lat":28.6675,"lng":77.2280},
- {"id":"need-02","site":"Paws & Peace Rescue","recipientType":"Animal shelter","itemType":"Blankets","qty":15,"deadline":"Today, 9:00 PM","urgency":79,"address":"Saket, Delhi","lat":28.5245,"lng":77.2066}
+ {"id":"need-01","site":"Nayi Disha Night Shelter","recipientType":"People shelter","itemType":"Blankets","qty":20,"deadline":"Today, 8:00 PM","urgency":94,"createdAt":int(time.time()),"address":"Kashmere Gate, Delhi","lat":28.6675,"lng":77.2280},
+ {"id":"need-02","site":"Paws & Peace Rescue","recipientType":"Animal shelter","itemType":"Blankets","qty":15,"deadline":"Today, 9:00 PM","urgency":79,"createdAt":int(time.time()),"address":"Saket, Delhi","lat":28.5245,"lng":77.2066}
 ]
 for row in stock:
     table.put_item(Item=clean({"PK":"ORG#org-hub","SK":"STOCK#"+row["id"],"GSI1PK":"STOCK","GSI1SK":"available#"+row["id"],"status":"available","orgId":"org-hub",**row}))

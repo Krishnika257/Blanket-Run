@@ -21,6 +21,7 @@ Globals:
         PLACE_INDEX_NAME: !Ref BlanketRunPlaceIndex
         ROUTE_CALCULATOR_NAME: !Ref BlanketRunRouteCalculator
         BEDROCK_MODEL_ID: !Ref BedrockModelId
+        PROOF_BUCKET: !Ref ProofBucket
 
 Resources:
   UserPool:
@@ -104,6 +105,31 @@ Resources:
         AttributeName: ttl
         Enabled: true
 
+  ProofBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "blanket-run-proof-${AWS::AccountId}-${AWS::Region}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, HEAD, PUT]
+            AllowedOrigins: ['*']
+            MaxAge: 3600
+
   BlanketRunPlaceIndex:
     Type: AWS::Location::PlaceIndex
     Properties:
@@ -152,6 +178,8 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref BlanketRunTable
+        - S3CrudPolicy:
+            BucketName: !Ref ProofBucket
         - Statement:
             - Effect: Allow
               Action: [bedrock:InvokeModel]
@@ -195,6 +223,18 @@ Resources:
         ImpactGet:
           Type: HttpApi
           Properties: {ApiId: !Ref Api, Path: /impact, Method: GET}
+        AlertsGet:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: /alerts, Method: GET}
+        AlertPatch:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: "/alerts/{id}", Method: PATCH}
+        ClaimProofPost:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: "/claims/{id}/proof", Method: POST}
+        ClaimProofGet:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: "/claims/{id}/proof", Method: GET}
         WeatherGet:
           Type: HttpApi
           Properties: {ApiId: !Ref Api, Path: /weather, Method: GET}
@@ -251,3 +291,5 @@ Outputs:
     Value: !Ref BlanketRunMap
   ColdWaveFunctionName:
     Value: !Ref ColdWaveFunction
+  ProofBucketName:
+    Value: !Ref ProofBucket

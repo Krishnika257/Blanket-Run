@@ -4,13 +4,14 @@ import time
 import uuid
 import os
 import re
-import boto3
 from decimal import Decimal
 from botocore.exceptions import ClientError
 
 TABLE = boto3.resource("dynamodb").Table(__import__("os").environ["TABLE_NAME"])
 LOCATION = boto3.client("location")
 BEDROCK = boto3.client("bedrock-runtime")
+S3 = boto3.client("s3")
+PROOF_BUCKET = os.environ["PROOF_BUCKET"]
 
 
 def json_response(status, body):
@@ -32,6 +33,53 @@ def org_and_subject(event):
 
 def can_match(stock, need):
     return stock.get("status") == "available" and need.get("status") == "open" and stock.get("itemType", "").lower() == need.get("itemType", "").lower() and (stock.get("condition") == "Good" or need.get("recipientType") == "Animal shelter")
+
+
+def org_items(org, prefix):
+    items = []
+    response = TABLE.query(
+        KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq(f"ORG#{org}")
+        & boto3.dynamodb.conditions.Key("SK").begins_with(prefix)
+    )
+    items.extend(response.get("Items", []))
+    while response.get("LastEvaluatedKey"):
+        response = TABLE.query(
+            KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq(f"ORG#{org}")
+            & boto3.dynamodb.conditions.Key("SK").begins_with(prefix),
+            ExclusiveStartKey=response["LastEvaluatedKey"],
+        )
+        items.extend(response.get("Items", []))
+    return items
+
+
+def create_need_alerts(org, need, previous_qty, previous_status):
+    reduced = need.get("qty", 0) < previous_qty
+    closed = previous_status == "open" and need.get("status") != "open"
+    if not reduced and not closed:
+        return 0
+    message_en = (
+        f"The need at {need.get('site', 'your shelter')} was closed while you were en route. Contact the coordinator before continuing."
+        if closed else
+        f"The need at {need.get('site', 'your shelter')} was reduced to {need.get('qty', 0)} items while you were en route. Please check with the coordinator."
+    )
+    message_hi = (
+        f"आपके रास्ते में रहते हुए {need.get('site', 'आपके आश्रय')} की ज़रूरत बंद कर दी गई है। आगे बढ़ने से पहले समन्वयक से संपर्क करें।"
+        if closed else
+        f"आपके रास्ते में रहते हुए {need.get('site', 'आपके आश्रय')} की ज़रूरत घटाकर {need.get('qty', 0)} सामान कर दी गई है। कृपया समन्वयक से संपर्क करें।"
+    )
+    active = [claim for claim in org_items(org, "CLAIM#")
+              if claim.get("needId") == need.get("id") and claim.get("status") in ("claimed", "picked_up")]
+    now = int(time.time())
+    for claim in active:
+        alert_id = str(uuid.uuid4())
+        TABLE.put_item(Item={
+            "PK": f"ORG#{org}", "SK": f"ALERT#{alert_id}", "id": alert_id,
+            "type": "need_closed" if closed else "need_reduced",
+            "targetUser": claim.get("volunteerId"), "needId": need.get("id"),
+            "claimId": claim.get("id"), "messageEn": message_en, "messageHi": message_hi,
+            "createdAt": now, "ttl": now + 7 * 86400,
+        })
+    return len(active)
 
 
 def handler(event, context):
@@ -63,7 +111,7 @@ def handler(event, context):
         org, subject, _ = org_and_subject(event)
         body = json.loads(event.get("body") or "{}")
         item_id = body.get("id") or str(uuid.uuid4())
-        item = {"PK": f"ORG#{org}", "SK": f"NEED#{item_id}", "GSI1PK": "NEED", "GSI1SK": f"open#{item_id}", "id": item_id, "orgId": org, "status": "open", "createdBy": subject, "itemType": body["itemType"], "qty": int(body["qty"]), "recipientType": body["recipientType"], "deadline": body.get("deadline", ""), "urgency": int(body.get("urgency", 50)), "site": body["site"], "address": body.get("address", ""), "lat": Decimal(str(body.get("lat", 28.6139))), "lng": Decimal(str(body.get("lng", 77.2090)))}
+        item = {"PK": f"ORG#{org}", "SK": f"NEED#{item_id}", "GSI1PK": "NEED", "GSI1SK": f"open#{item_id}", "id": item_id, "orgId": org, "status": "open", "createdBy": subject, "createdAt": int(time.time()), "itemType": body["itemType"], "qty": int(body["qty"]), "recipientType": body["recipientType"], "deadline": body.get("deadline", ""), "urgency": int(body.get("urgency", 50)), "site": body["site"], "address": body.get("address", ""), "lat": Decimal(str(body.get("lat", 28.6139))), "lng": Decimal(str(body.get("lng", 77.2090)))}
         TABLE.put_item(Item=item)
         return json_response(201, item)
     if method == "GET" and path == "/matches":
@@ -89,7 +137,9 @@ def handler(event, context):
         now = int(time.time())
         expires = now + 20 * 60
         claim_id = str(uuid.uuid4())
-        claim = {"PK": f"ORG#{org}", "SK": f"CLAIM#{claim_id}", "GSI1PK": "CLAIM", "GSI1SK": f"claimed#{expires}#{claim_id}", "id": claim_id, "stockId": stock_id, "needId": need_id, "volunteerId": subject, "status": "claimed", "qty": qty, "createdAt": now, "expiresAt": expires, "ttl": expires + 86400}
+        claim = {"PK": f"ORG#{org}", "SK": f"CLAIM#{claim_id}", "GSI1PK": "CLAIM", "GSI1SK": f"claimed#{expires}#{claim_id}", "id": claim_id, "stockId": stock_id, "needId": need_id, "volunteerId": subject, "status": "claimed", "qty": qty, "createdAt": now, "claimedAt": now, "expiresAt": expires, "ttl": expires + 86400}
+        if need.get("createdAt") is not None:
+            claim["claimAgeSeconds"] = max(0, now - int(need["createdAt"]))
         try:
             TABLE.meta.client.transact_write_items(TransactItems=[
                 {"Update": {"TableName": TABLE.name, "Key": stock_key, "ConditionExpression": "attribute_exists(PK) AND #status = :available", "UpdateExpression": "SET #status = :claimed", "ExpressionAttributeNames": {"#status": "status"}, "ExpressionAttributeValues": {":available": "available", ":claimed": "claimed"}}},
@@ -106,6 +156,44 @@ def handler(event, context):
         if "Volunteer" in groups:
             rows = [row for row in rows if row.get("volunteerId") == subject]
         return json_response(200, rows)
+    if method == "POST" and path.startswith("/claims/") and path.endswith("/proof"):
+        if "Volunteer" not in groups:
+            return json_response(403, {"error": "Volunteer role required"})
+        claim_id = path.split("/")[2]
+        org, subject, _ = org_and_subject(event)
+        claim = TABLE.get_item(Key={"PK": f"ORG#{org}", "SK": f"CLAIM#{claim_id}"}).get("Item")
+        if not claim:
+            return json_response(404, {"error": "Claim not found"})
+        if claim.get("volunteerId") != subject:
+            return json_response(403, {"error": "This claim belongs to another volunteer"})
+        if claim.get("status") != "picked_up":
+            return json_response(409, {"error": "Confirm pickup before adding delivery proof"})
+        body = json.loads(event.get("body") or "{}")
+        content_type = body.get("contentType", "")
+        extensions = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+        if content_type not in extensions:
+            return json_response(400, {"error": "Choose a JPG, PNG, or WebP photo"})
+        key = f"proof/{org}/{claim_id}/{uuid.uuid4()}.{extensions[content_type]}"
+        url = S3.generate_presigned_url(
+            "put_object",
+            Params={"Bucket": PROOF_BUCKET, "Key": key, "ContentType": content_type},
+            ExpiresIn=300,
+        )
+        return json_response(200, {"uploadUrl": url, "proofKey": key})
+    if method == "GET" and path.startswith("/claims/") and path.endswith("/proof"):
+        claim_id = path.split("/")[2]
+        org, subject, groups = org_and_subject(event)
+        claim = TABLE.get_item(Key={"PK": f"ORG#{org}", "SK": f"CLAIM#{claim_id}"}).get("Item")
+        if not claim:
+            return json_response(404, {"error": "Claim not found"})
+        if claim.get("volunteerId") != subject and "Coordinator" not in groups:
+            return json_response(403, {"error": "You cannot view this proof"})
+        if not claim.get("proofKey"):
+            return json_response(404, {"error": "No proof photo is attached"})
+        url = S3.generate_presigned_url(
+            "get_object", Params={"Bucket": PROOF_BUCKET, "Key": claim["proofKey"]}, ExpiresIn=300,
+        )
+        return json_response(200, {"url": url})
     if method == "PATCH" and path.startswith("/claims/"):
         claim_id = path.rsplit("/", 1)[-1]
         org, subject, groups = org_and_subject(event)
@@ -119,6 +207,23 @@ def handler(event, context):
         status = body.get("status")
         if status not in ("picked_up", "delivered"):
             return json_response(400, {"error": "Invalid status"})
+        expected_status = "claimed" if status == "picked_up" else "picked_up"
+        if claim.get("status") != expected_status:
+            return json_response(409, {"error": "Claim status changed; refresh deliveries and try again"})
+        proof_key = body.get("proofKey")
+        if status == "delivered":
+            expected_prefix = f"proof/{org}/{claim_id}/"
+            if not proof_key or not proof_key.startswith(expected_prefix):
+                return json_response(400, {"error": "Upload a delivery photo before marking it delivered"})
+            try:
+                uploaded = S3.head_object(Bucket=PROOF_BUCKET, Key=proof_key)
+            except Exception:
+                return json_response(400, {"error": "Delivery photo upload was not found; try again"})
+            if uploaded.get("ContentLength", 0) > 8 * 1024 * 1024:
+                S3.delete_object(Bucket=PROOF_BUCKET, Key=proof_key)
+                return json_response(400, {"error": "Choose a photo smaller than 8 MB"})
+            claim["proofKey"] = proof_key
+            claim["deliveredAt"] = int(time.time())
         claim["status"] = status
         TABLE.put_item(Item=claim)
         stock_key = {"PK": f"ORG#{org}", "SK": f"STOCK#{claim['stockId']}"}
@@ -136,9 +241,33 @@ def handler(event, context):
         return json_response(200, [row for row in rows if row.get("status") in ("open", "cancelled")])
     if method == "GET" and path == "/impact":
         org, _, _ = org_and_subject(event)
-        rows = TABLE.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq(f"ORG#{org}") & boto3.dynamodb.conditions.Key("SK").begins_with("CLAIM#"))["Items"]
-        delivered = sum(int(row.get("qty", 0)) for row in rows if row.get("status") == "delivered")
-        return json_response(200, {"delivered": delivered, "claims": len(rows)})
+        rows = [row for row in org_items(org, "CLAIM#") if row.get("status") == "delivered"]
+        needs_by_id = {row.get("id"): row for row in org_items(org, "NEED#")}
+        ages = [int(row["claimAgeSeconds"]) for row in rows if row.get("claimAgeSeconds") is not None]
+        return json_response(200, {
+            "deliveredItems": sum(int(row.get("qty", 0)) for row in rows),
+            "deliveredClaims": len(rows),
+            "sheltersCovered": len({needs_by_id[row["needId"]].get("site") for row in rows
+                                     if row.get("needId") in needs_by_id and needs_by_id[row["needId"]].get("site")}),
+            "averageMinutesToClaim": round(sum(ages) / len(ages) / 60, 1) if ages else None,
+        })
+    if method == "GET" and path == "/alerts":
+        org, subject, _ = org_and_subject(event)
+        alerts = [row for row in org_items(org, "ALERT#") if row.get("targetUser") == subject and not row.get("readAt")]
+        alerts.sort(key=lambda row: int(row.get("createdAt", 0)))
+        return json_response(200, alerts[-20:])
+    if method == "PATCH" and path.startswith("/alerts/"):
+        alert_id = path.rsplit("/", 1)[-1]
+        org, subject, _ = org_and_subject(event)
+        matches = [row for row in org_items(org, "ALERT#") if row.get("id") == alert_id and row.get("targetUser") == subject]
+        if not matches:
+            return json_response(404, {"error": "Alert not found"})
+        TABLE.update_item(
+            Key={"PK": matches[0]["PK"], "SK": matches[0]["SK"]},
+            UpdateExpression="SET readAt = :now",
+            ExpressionAttributeValues={":now": int(time.time())},
+        )
+        return json_response(200, {"id": alert_id, "read": True})
     if method == "GET" and path == "/weather":
         weather = TABLE.get_item(Key={"PK": "PUBLIC", "SK": "WEATHER#DELHI"}).get("Item")
         return json_response(200, weather or {"city": "Delhi", "minimumC": None, "checkedAt": None, "areas": {}})
@@ -217,11 +346,15 @@ def handler(event, context):
         need = TABLE.get_item(Key=need_key).get("Item")
         if not need:
             return json_response(404, {"error": "Need not found"})
+        previous_qty = int(need.get("qty", 0))
+        previous_status = need.get("status")
         status = body.get("status")
         if status:
             need["status"] = status
         if "qty" in body:
             need["qty"] = int(body["qty"])
         TABLE.put_item(Item=need)
+        alerts_created = create_need_alerts(org, need, previous_qty, previous_status)
+        need["alertsCreated"] = alerts_created
         return json_response(200, need)
     return json_response(404, {"error": "Not found"})
