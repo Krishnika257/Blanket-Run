@@ -1,6 +1,6 @@
 # Blanket Run
 
-Blanket Run helps local collection points, shelters, NGOs and volunteers coordinate winter donations. This repository currently contains a mobile first, interactive frontend prototype with fictional Delhi seed data. It stores demo changes in the current browser using `localStorage`; it does not yet connect to AWS or provide real accounts, cross device updates, or persistent claims.
+Blanket Run helps local collection points, shelters, NGOs and volunteers coordinate winter donations. It includes a mobile-first frontend, an AWS serverless backend, and a browser-local demo fallback with fictional Delhi seed data. In live mode, Cognito groups authorize API actions, DynamoDB stores shared records, and claims reserve stock transactionally.
 
 ## Run the prototype
 
@@ -13,7 +13,7 @@ npm run dev
 
 Open the local URL Vite prints. To reset the demo, open browser developer tools and run `localStorage.removeItem('blanket-run-data')`, then refresh.
 
-The demo role switch shows a different workspace for each role: Donors can log donations and find drop-off points; Collection staff can add and review stock; Volunteers can browse matches, claim bundles, and update delivery status; Coordinators can post needs, adjust quantities, close requests, and review unmet needs. These are UI-level demo roles only: all data is still local and shared in this browser, and the role selector is not security. Use Cognito groups and backend authorization before deploying for real users. The illustrated map is a UI mock, not a live geospatial map.
+The local demo role switch shows a different workspace for each role. In live mode, the role comes from Cognito and the backend checks group membership. Local demo data stays in the current browser; live data is shared through the AWS API. The map and Bedrock features require a deployed AWS stack.
 
 ## Recommended AWS build path
 
@@ -74,7 +74,11 @@ Create tables for `Stock`, `Needs`, `Claims`, and `Connections` (the last is onl
 - `backend/template.yaml`: Cognito, four groups, DynamoDB table, API routes, claim Lambda, and one-minute EventBridge expiry Lambda.
 - `backend/src/app.py`: authenticated API and DynamoDB `TransactWriteItems` claim flow.
 - `backend/src/expiry.py`: releases expired claimed stock every minute.
+- `backend/src/cold_wave.py`: hourly Open-Meteo checks for Delhi areas, urgency boosts below 5°C, and the timestamp shown in the app.
 - `src/aws.js`: Cognito sign-in and authenticated API client.
+- `POST /needs/parse`: coordinator-only Bedrock draft extraction. The user reviews and confirms the generated fields.
+- `POST /geocode` and `POST /route`: Amazon Location address lookup and driving directions, with straight-line distance as the frontend fallback.
+- `src/MapView.jsx`: MapLibre map rendered from an Amazon Location map style, with geocoded donation and need pins.
 - `scripts/deploy.ps1`: deploy backend and manual Amplify Hosting deployment.
 - `scripts/create_demo_users.ps1`: create one demo account for each Cognito group.
 - `scripts/seed_backend.py`: seed fictional DynamoDB stock and shelter needs.
@@ -96,4 +100,4 @@ The deployment script writes `.env.production`, builds the Vite app, creates an 
 
 ## Project status
 
-The repository now contains the AWS implementation for Cognito authorization, DynamoDB, transactional claims, scheduled hold expiry, and Amplify deployment automation. AWS account access and deployment credentials are still required to publish the live instance. Local demo mode remains available when Vite environment variables are not configured.
+The repository contains the AWS implementation for Cognito authorization, DynamoDB, transactional claims, scheduled hold expiry, hourly weather urgency, Bedrock request parsing, Amazon Location maps/routes, and Amplify deployment automation. AWS account access and model access in the selected Bedrock Region are required to run live mode. The deploy script creates a map API key limited to map-read actions and localhost/Amplify referers. AWS account access is still required to publish the live instance. Local demo mode remains available when Vite environment variables are not configured.

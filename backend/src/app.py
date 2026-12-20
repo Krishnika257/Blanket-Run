@@ -2,10 +2,15 @@ import boto3
 import json
 import time
 import uuid
+import os
+import re
+import boto3
 from decimal import Decimal
 from botocore.exceptions import ClientError
 
 TABLE = boto3.resource("dynamodb").Table(__import__("os").environ["TABLE_NAME"])
+LOCATION = boto3.client("location")
+BEDROCK = boto3.client("bedrock-runtime")
 
 
 def json_response(status, body):
@@ -33,13 +38,15 @@ def handler(event, context):
     method = event["requestContext"]["http"]["method"]
     path = event["rawPath"]
     _, _, groups = org_and_subject(event)
+    if not ({"Donor", "CollectionStaff", "Volunteer", "Coordinator"} & set(groups)):
+        return json_response(403, {"error": "An assigned Blanket Run group is required"})
     if method == "GET" and path == "/stock":
         org, _, _ = org_and_subject(event)
         rows = TABLE.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq(f"ORG#{org}") & boto3.dynamodb.conditions.Key("SK").begins_with("STOCK#"))["Items"]
         return json_response(200, rows)
     if method == "POST" and path == "/stock":
-        if not ({"CollectionStaff", "Coordinator"} & set(groups)):
-            return json_response(403, {"error": "Collection staff or coordinator role required"})
+        if not ({"Donor", "CollectionStaff", "Coordinator"} & set(groups)):
+            return json_response(403, {"error": "Donor, collection staff, or coordinator role required"})
         org, subject, _ = org_and_subject(event)
         body = json.loads(event.get("body") or "{}")
         item_id = body.get("id") or str(uuid.uuid4())
@@ -132,6 +139,74 @@ def handler(event, context):
         rows = TABLE.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq(f"ORG#{org}") & boto3.dynamodb.conditions.Key("SK").begins_with("CLAIM#"))["Items"]
         delivered = sum(int(row.get("qty", 0)) for row in rows if row.get("status") == "delivered")
         return json_response(200, {"delivered": delivered, "claims": len(rows)})
+    if method == "GET" and path == "/weather":
+        weather = TABLE.get_item(Key={"PK": "PUBLIC", "SK": "WEATHER#DELHI"}).get("Item")
+        return json_response(200, weather or {"city": "Delhi", "minimumC": None, "checkedAt": None, "areas": {}})
+    if method == "POST" and path == "/needs/parse":
+        if "Coordinator" not in groups:
+            return json_response(403, {"error": "Coordinator role required"})
+        body = json.loads(event.get("body") or "{}")
+        message = str(body.get("text", "")).strip()
+        if not message:
+            return json_response(400, {"error": "Paste a shelter request first"})
+        prompt = (
+            "Extract a winter shelter request from the message. Return only valid JSON with keys "
+            "itemType (Blankets or Jackets), qty (integer), site, address, recipientType "
+            "(People shelter or Animal shelter), deadline (short string), urgency (integer 0-100). "
+            "Use null for missing values; never invent a shelter name or quantity. Message: " + message
+        )
+        try:
+            result = BEDROCK.invoke_model(
+                modelId=os.environ["BEDROCK_MODEL_ID"],
+                contentType="application/json",
+                accept="application/json",
+                body=json.dumps({
+                    "anthropic_version": "bedrock-2023-05-31",
+                    "max_tokens": 400,
+                    "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
+                }),
+            )
+            output = json.loads(result["body"].read())
+            text = output.get("content", [{}])[0].get("text", "")
+            parsed = json.loads(re.search(r"\{.*\}", text, re.S).group(0))
+            if parsed.get("itemType") not in ("Blankets", "Jackets"):
+                parsed["itemType"] = "Blankets"
+            if parsed.get("recipientType") not in ("People shelter", "Animal shelter"):
+                parsed["recipientType"] = "People shelter"
+            parsed["qty"] = max(1, min(10000, int(parsed.get("qty") or 1)))
+            parsed["urgency"] = max(0, min(100, int(parsed.get("urgency") or 65)))
+            return json_response(200, parsed)
+        except Exception as error:
+            print(f"Bedrock need parsing failed: {error}")
+            return json_response(502, {"error": "Could not parse this message. Please fill the form manually."})
+    if method == "POST" and path == "/geocode":
+        body = json.loads(event.get("body") or "{}")
+        address = str(body.get("address", "")).strip()
+        if not address:
+            return json_response(400, {"error": "Address is required"})
+        result = LOCATION.search_place_index_for_text(
+            IndexName=os.environ["PLACE_INDEX_NAME"], Text=address, MaxResults=1,
+            FilterCountries=["IND"],
+        )
+        places = result.get("Results", [])
+        if not places:
+            return json_response(404, {"error": "Address not found"})
+        place = places[0]["Place"]
+        return json_response(200, {"address": place.get("Label", address), "lng": place["Geometry"]["Point"][0], "lat": place["Geometry"]["Point"][1]})
+    if method == "POST" and path == "/route":
+        body = json.loads(event.get("body") or "{}")
+        try:
+            start = [float(body["start"]["lng"]), float(body["start"]["lat"])]
+            end = [float(body["end"]["lng"]), float(body["end"]["lat"])]
+            result = LOCATION.calculate_route(
+                CalculatorName=os.environ["ROUTE_CALCULATOR_NAME"],
+                DeparturePosition=start, DestinationPosition=end, TravelMode="Car",
+                IncludeLegGeometry=True,
+            )
+            leg = result["Legs"][0]
+            return json_response(200, {"distanceKm": result["Summary"]["Distance"], "coordinates": leg["Geometry"]["LineString"]})
+        except (KeyError, TypeError, ValueError, IndexError):
+            return json_response(400, {"error": "Valid start and end coordinates are required"})
     if method == "PATCH" and path.startswith("/needs/"):
         if "Coordinator" not in groups:
             return json_response(403, {"error": "Coordinator role required"})

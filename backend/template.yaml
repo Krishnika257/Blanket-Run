@@ -6,6 +6,9 @@ Parameters:
   FrontendUrl:
     Type: String
     Default: http://localhost:5173
+  BedrockModelId:
+    Type: String
+    Default: anthropic.claude-3-haiku-20240307-v1:0
 
 Globals:
   Function:
@@ -15,6 +18,9 @@ Globals:
     Environment:
       Variables:
         TABLE_NAME: !Ref BlanketRunTable
+        PLACE_INDEX_NAME: !Ref BlanketRunPlaceIndex
+        ROUTE_CALCULATOR_NAME: !Ref BlanketRunRouteCalculator
+        BEDROCK_MODEL_ID: !Ref BedrockModelId
 
 Resources:
   UserPool:
@@ -26,7 +32,7 @@ Resources:
       Schema:
         - Name: orgId
           AttributeDataType: String
-          Mutable: true
+          Mutable: false
       Policies:
         PasswordPolicy:
           MinimumLength: 10
@@ -98,6 +104,28 @@ Resources:
         AttributeName: ttl
         Enabled: true
 
+  BlanketRunPlaceIndex:
+    Type: AWS::Location::PlaceIndex
+    Properties:
+      DataSource: Esri
+      IndexName: blanket-run-places
+      PricingPlan: RequestBasedUsage
+
+  BlanketRunRouteCalculator:
+    Type: AWS::Location::RouteCalculator
+    Properties:
+      DataSource: Esri
+      CalculatorName: blanket-run-routes
+      PricingPlan: RequestBasedUsage
+
+  BlanketRunMap:
+    Type: AWS::Location::Map
+    Properties:
+      Configuration:
+        Style: Standard
+      MapName: blanket-run-map
+      PricingPlan: RequestBasedUsage
+
   Api:
     Type: AWS::Serverless::HttpApi
     Properties:
@@ -124,6 +152,15 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref BlanketRunTable
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel]
+              Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}"
+            - Effect: Allow
+              Action: [geo:SearchPlaceIndexForText, geo:CalculateRoute]
+              Resource:
+                - !Sub "arn:${AWS::Partition}:geo:${AWS::Region}:${AWS::AccountId}:place-index/${BlanketRunPlaceIndex}"
+                - !Sub "arn:${AWS::Partition}:geo:${AWS::Region}:${AWS::AccountId}:route-calculator/${BlanketRunRouteCalculator}"
       Events:
         StockPost:
           Type: HttpApi
@@ -158,6 +195,18 @@ Resources:
         ImpactGet:
           Type: HttpApi
           Properties: {ApiId: !Ref Api, Path: /impact, Method: GET}
+        WeatherGet:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: /weather, Method: GET}
+        NeedParsePost:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: /needs/parse, Method: POST}
+        GeocodePost:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: /geocode, Method: POST}
+        RoutePost:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: /route, Method: POST}
 
   ExpiryFunction:
     Type: AWS::Serverless::Function
@@ -173,6 +222,21 @@ Resources:
           Properties:
             Schedule: rate(1 minute)
 
+  ColdWaveFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: cold_wave.handler
+      Timeout: 30
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BlanketRunTable
+      Events:
+        HourlyColdWaveCheck:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 hour)
+
 Outputs:
   ApiUrl:
     Description: Blanket Run API URL
@@ -183,3 +247,7 @@ Outputs:
     Value: !Ref UserPoolClient
   Region:
     Value: !Ref AWS::Region
+  MapName:
+    Value: !Ref BlanketRunMap
+  ColdWaveFunctionName:
+    Value: !Ref ColdWaveFunction

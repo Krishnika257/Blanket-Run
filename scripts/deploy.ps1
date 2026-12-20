@@ -17,11 +17,32 @@ $outputs = aws cloudformation describe-stacks --stack-name $StackName --region $
 $apiUrl = ($outputs | Where-Object OutputKey -eq ApiUrl).OutputValue
 $poolId = ($outputs | Where-Object OutputKey -eq UserPoolId).OutputValue
 $clientId = ($outputs | Where-Object OutputKey -eq UserPoolClientId).OutputValue
+$coldWaveFunctionName = ($outputs | Where-Object OutputKey -eq ColdWaveFunctionName).OutputValue
+$weatherResponsePath = [System.IO.Path]::GetTempFileName()
+try {
+  aws lambda invoke --function-name $coldWaveFunctionName --region $Region --cli-binary-format raw-in-base64-out --payload '{}' $weatherResponsePath | Out-Null
+} finally {
+  if (Test-Path -LiteralPath $weatherResponsePath) { Remove-Item -LiteralPath $weatherResponsePath }
+}
+$mapApiKey = $null
+if (Test-Path .env.production) {
+  $existingMapKey = Select-String -Path .env.production -Pattern '^VITE_LOCATION_MAP_API_KEY=(.+)$' | Select-Object -First 1
+  if ($existingMapKey) { $mapApiKey = $existingMapKey.Matches[0].Groups[1].Value }
+}
+if (-not $mapApiKey) {
+  $accountId = aws sts get-caller-identity --region $Region --query Account --output text
+  $mapArn = "arn:aws:geo:${Region}:${accountId}:map/blanket-run-map"
+  $restrictions = '{"AllowActions":["geo:GetMap*"],"AllowResources":["' + $mapArn + '"],"AllowReferers":["http://localhost:5173/*","https://*.amplifyapp.com/*"]}'
+  $mapKeyResult = aws location create-key --key-name "blanket-run-map-web-$StackName" --no-expiry --restrictions $restrictions --region $Region --output json | ConvertFrom-Json
+  $mapApiKey = $mapKeyResult.Key
+}
 
 @"
 VITE_API_URL=$apiUrl
 VITE_COGNITO_USER_POOL_ID=$poolId
 VITE_COGNITO_USER_POOL_CLIENT_ID=$clientId
+VITE_LOCATION_MAP_API_KEY=$mapApiKey
+VITE_AWS_REGION=$Region
 "@ | Set-Content .env.production
 
 npm install

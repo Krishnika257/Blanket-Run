@@ -1,7 +1,7 @@
 import { Amplify } from 'aws-amplify';
 import { signIn, signOut, fetchAuthSession, fetchUserAttributes, signUp, confirmSignUp } from 'aws-amplify/auth';
 
-export const isLiveMode = Boolean(import.meta.env.VITE_API_URL && import.meta.env.VITE_COGNITO_USER_POOL_ID);
+export const isLiveMode = Boolean(import.meta.env.VITE_API_URL && import.meta.env.VITE_COGNITO_USER_POOL_ID && import.meta.env.VITE_COGNITO_USER_POOL_CLIENT_ID);
 
 export function configureAws() {
   if (!isLiveMode) return;

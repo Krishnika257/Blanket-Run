@@ -12,6 +12,7 @@
     "@vitejs/plugin-react": "latest",
     "aws-amplify": "^6.22.3",
     "lucide-react": "^0.468.0",
+    "maplibre-gl": "^6.23.0",
     "react": "latest",
     "react-dom": "latest",
     "vite": "latest"
