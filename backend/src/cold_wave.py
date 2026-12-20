@@ -2,8 +2,10 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from decimal import Decimal
 from urllib.parse import urlencode
 from urllib.request import urlopen
+from decimal import Decimal
 
 import boto3
 from boto3.dynamodb.conditions import Attr
@@ -15,6 +17,11 @@ AREAS = {
     "South Delhi": (28.55, 77.22),
     "West Delhi": (28.65, 77.10),
 }
+
+
+def clean(item):
+    # DynamoDB (boto3 resource) floats accept nahi karta, isliye floats ko Decimal me badlo
+    return json.loads(json.dumps(item), parse_float=Decimal)
 
 
 def fetch_low(latitude, longitude):
@@ -80,5 +87,6 @@ def handler(event, context):
         "checkedAt": checked_at,
         "needsUpdated": updated,
     }
-    TABLE.put_item(Item={"PK": "PUBLIC", "SK": "WEATHER#DELHI", **weather})
+    # DynamoDB me Decimal-converted copy save karo, Lambda ko normal (float) dict return karo
+    TABLE.put_item(Item={"PK": "PUBLIC", "SK": "WEATHER#DELHI", **clean(weather)})
     return weather

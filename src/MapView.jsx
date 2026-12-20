@@ -4,6 +4,14 @@ import { Activity, Heart, MapPin, Package } from 'lucide-react';
 import { api, isLiveMode } from './aws';
 import { translate } from './i18n';
 
+// Add these
+import { setWorkerUrl } from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import 'maplibre-gl/dist/maplibre-gl.css';
+
+// Add this outside the component
+setWorkerUrl(workerUrl);
+
 const distanceKm = (a, b) => {
   const r = Math.PI / 180;
   const dLat = (b.lat - a.lat) * r;
